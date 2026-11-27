@@ -1,0 +1,44 @@
+{
+  "name": "@local/dsh-prompt-sculpt",
+  "version": "0.1.1",
+  "private": true,
+  "type": "module",
+  "description": "把输入框里的草稿改写成「约束—创造双螺旋」任务书：停顿出提示，点开确认，采纳才回填。",
+  "exports": {
+    ".": "./宿主半/宿主入口.js",
+    "./client": "./客户端半/悬浮窗.js",
+    "./core": "./核心引擎/入口.js"
+  },
+  "files": [
+    "宿主半",
+    "客户端半",
+    "核心引擎",
+    "cordis.patch.yml"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-conversation"
+      ]
+    }
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "^4.1.0",
+    "@deepseek-ai/dsh-llm": ">=0.2.2-rc.1 <0.3.0",
+    "@deepseek-ai/dsh-session": ">=0.2.2-rc.1 <0.3.0",
+    "react": "^18.2.0"
+  },
+  "peerDependenciesMeta": {
+    "@deepseek-ai/dsh-llm": {
+      "optional": false
+    },
+    "@deepseek-ai/dsh-session": {
+      "optional": false
+    }
+  }
+}

@@ -1,0 +1,355 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>提示词优化 · 悬浮窗预览</title>
+<style>
+  
+.ps-chip {
+  position: absolute; inset-inline-end: 10px; bottom: 8px; z-index: 8;
+  display: inline-flex; align-items: center; gap: 6px;
+  max-width: min(62%, 340px); padding: 3px 10px; border-radius: 999px;
+  border: 1px solid color-mix(in srgb, CanvasText 20%, transparent);
+  background: color-mix(in srgb, CanvasText 6%, Canvas);
+  color: CanvasText; font: inherit; font-size: 11.5px; line-height: 1.5;
+  cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  box-shadow: 0 2px 10px rgba(0,0,0,.08);
+  transition: opacity .15s ease, transform .15s ease, box-shadow .15s ease;
+}
+.ps-chip:hover { transform: translateY(-1px); box-shadow: 0 4px 14px rgba(0,0,0,.14); }
+.ps-chip-dot { width: 6px; height: 6px; border-radius: 50%; background: #2563eb; flex: none;
+  box-shadow: 0 0 0 3px color-mix(in srgb, #2563eb 18%, transparent); }
+
+/* 非模态浮层：不挡页面，只有窗口本身可交互 */
+.ps-layer { position: fixed; inset: 0; z-index: 60; pointer-events: none; }
+
+.ps-layer, .ps-layer * { box-sizing: border-box; }
+
+.ps-window {
+  position: absolute; pointer-events: auto;
+  box-sizing: border-box;
+  display: flex; flex-direction: column; min-height: 0;
+  overflow: hidden;
+  min-width: min(420px, calc(100vw - 16px)); min-height: min(280px, calc(100vh - 16px));
+  border-radius: 16px;
+  background: Canvas; color: CanvasText;
+  border: 1px solid color-mix(in srgb, CanvasText 16%, transparent);
+  box-shadow: 0 24px 60px rgba(0,0,0,.26), 0 2px 8px rgba(0,0,0,.12);
+  font: inherit; font-size: 13px;
+  animation: ps-rise .16s ease-out;
+}
+.ps-window::before {
+  content: ''; position: absolute; inset: 0 0 auto 0; height: 2px;
+  background: linear-gradient(90deg, #2563eb, #7c3aed 60%, #db2777);
+  opacity: .85;
+}
+@keyframes ps-rise { from { opacity: 0; transform: translateY(8px) scale(.99) } to { opacity: 1; transform: none } }
+@media (prefers-reduced-motion: reduce) { .ps-window { animation: none } }
+
+.ps-head {
+  display: flex; align-items: center; gap: 8px; padding: 10px 12px 9px;
+  cursor: move; user-select: none;
+  background: linear-gradient(color-mix(in srgb, CanvasText 4%, Canvas), Canvas);
+  border-bottom: 1px solid color-mix(in srgb, CanvasText 10%, transparent);
+}
+.ps-head:active { cursor: grabbing; }
+.ps-grip { opacity: .35; font-size: 12px; letter-spacing: 1px; line-height: 1; }
+.ps-title { font-size: 13px; font-weight: 650; letter-spacing: .01em;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ps-type { font-size: 11.5px; opacity: .58; padding: 1px 7px; border-radius: 999px;
+  background: color-mix(in srgb, #2563eb 12%, transparent); color: #2563eb; }
+@media (prefers-color-scheme: dark) { .ps-type { color: #93b4ff; background: color-mix(in srgb, #93b4ff 16%, transparent); } }
+.ps-meta { display: inline-flex; gap: 10px; font-size: 11.5px; opacity: .58; }
+.ps-meta b { font-weight: 600; opacity: .95; }
+.ps-spacer { flex: 1 1 auto; }
+
+.ps-cols { display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: minmax(0, 1fr);
+  gap: 1px; flex: 1 1 auto; min-height: 0;
+  overflow: auto; background: color-mix(in srgb, CanvasText 12%, transparent); }
+.ps-splitter { position: relative; cursor: col-resize; touch-action: none;
+  background: linear-gradient(to right, transparent 3px, color-mix(in srgb, CanvasText 10%, transparent) 3px,
+    color-mix(in srgb, CanvasText 10%, transparent) 5px, transparent 5px); }
+.ps-splitter:hover { background: linear-gradient(to right, transparent 3px, color-mix(in srgb, #2563eb 45%, transparent) 3px,
+    color-mix(in srgb, #2563eb 45%, transparent) 5px, transparent 5px); }
+.ps-splitter::after { content: ''; position: absolute; inset-block: 40%; left: 50%; width: 4px; height: 20px;
+  transform: translateX(-50%); border-radius: 2px; background: color-mix(in srgb, CanvasText 18%, transparent); }
+.ps-splitter:hover::after { background: color-mix(in srgb, #2563eb 55%, transparent); }
+.ps-cols-narrow { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); }
+.ps-pane { background: Canvas; padding: 10px 13px; overflow: auto; min-height: 0;
+  display: flex; flex-direction: column; scrollbar-width: thin; }
+.ps-pane::-webkit-scrollbar { width: 10px; height: 10px; }
+.ps-pane::-webkit-scrollbar-thumb { border-radius: 999px;
+  background: color-mix(in srgb, CanvasText 18%, transparent); border: 3px solid transparent;
+  background-clip: padding-box; }
+.ps-pane::-webkit-scrollbar-thumb:hover { background: color-mix(in srgb, CanvasText 28%, transparent); background-clip: padding-box; }
+.ps-pane::-webkit-scrollbar-track { background: transparent; }
+.ps-pane-src { opacity: .82; background: color-mix(in srgb, CanvasText 2.5%, Canvas); }
+.ps-pane-label-row { display: flex; align-items: center; gap: 8px; opacity: 1; }
+.ps-pane-actions { display: inline-flex; align-items: center; gap: 6px; }
+.ps-pane-label-text { font-size: 11px; letter-spacing: .05em; opacity: .55; }
+.ps-pane-label-row .ps-btn { padding: 4px 11px; font-size: 11.5px; border-radius: 8px;
+  border-color: color-mix(in srgb, #2563eb 45%, transparent); color: #2563eb; background: Canvas; }
+.ps-pane-label-row .ps-btn:hover { background: color-mix(in srgb, #2563eb 10%, Canvas);
+  border-color: #2563eb; }
+.ps-pane-label-row .ps-btn:disabled { opacity: .5; }
+@media (prefers-color-scheme: dark) {
+  .ps-pane-label-row .ps-btn { color: #93b4ff; border-color: color-mix(in srgb, #93b4ff 45%, transparent); }
+}
+.ps-line { white-space: pre-wrap; }
+.ps-line-new { background: color-mix(in srgb, #16a34a 16%, transparent);
+  box-shadow: inset 2px 0 0 #16a34a; border-radius: 4px; padding-inline: 4px; margin-inline: -4px; }
+.ps-head, .ps-tags, .ps-notice, .ps-advice, .ps-choices, .ps-tools, .ps-foot { flex: 0 0 auto; }
+
+.ps-advice { margin: 10px 12px; border-radius: 12px; overflow: auto; max-height: 46%;
+  border: 1px solid color-mix(in srgb, CanvasText 14%, transparent);
+  background: Canvas; box-shadow: 0 1px 3px rgba(0, 0, 0, .06); }
+.ps-advice-head { display: flex; align-items: baseline; gap: 8px; padding: 9px 12px;
+  border-bottom: 1px solid color-mix(in srgb, CanvasText 8%, transparent);
+  background: color-mix(in srgb, CanvasText 3%, Canvas); }
+.ps-advice-title { font-size: 12.5px; font-weight: 600; }
+.ps-advice-hint { font-size: 11px; opacity: .5; }
+.ps-advice-rows { display: flex; flex-direction: column; gap: 12px; padding: 10px 12px 4px; }
+.ps-advice-item { display: flex; flex-direction: column; gap: 5px; }
+.ps-advice-q { display: flex; align-items: baseline; gap: 6px; font-size: 12px;
+  line-height: 1.55; opacity: .85; }
+.ps-advice-idx { flex: none; width: 16px; height: 16px; border-radius: 50%;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: 10px; font-weight: 600; color: #2563eb;
+  background: color-mix(in srgb, #2563eb 12%, transparent); }
+.ps-advice-field { display: flex; align-items: center; gap: 6px; }
+.ps-advice-field .ps-input { flex: 1 1 auto; padding: 7px 11px; font-size: 12.5px;
+  border-radius: 9px; border-color: color-mix(in srgb, CanvasText 20%, transparent);
+  background: color-mix(in srgb, CanvasText 2%, Canvas); }
+.ps-advice-field .ps-input:hover { border-color: color-mix(in srgb, CanvasText 30%, transparent); }
+.ps-icon-btn { flex: none; width: 28px; height: 28px; border-radius: 8px; cursor: pointer;
+  font: inherit; font-size: 15px; line-height: 1; color: inherit; opacity: .45;
+  border: 1px solid transparent; background: transparent;
+  transition: opacity .12s ease, background .12s ease, border-color .12s ease; }
+.ps-icon-btn:hover { opacity: 1; color: #dc2626;
+  background: color-mix(in srgb, #dc2626 10%, transparent);
+  border-color: color-mix(in srgb, #dc2626 35%, transparent); }
+.ps-advice-sugs { margin: 6px 12px 0; padding: 8px 10px 8px 0; border-radius: 9px;
+  background: color-mix(in srgb, CanvasText 3%, transparent); }
+.ps-advice-sugs-title { font-size: 11px; opacity: .5; padding-inline-start: 10px; margin-bottom: 2px; }
+.ps-advice-sugs ul { margin: 0; padding-inline-start: 26px; font-size: 11.5px;
+  line-height: 1.7; opacity: .8; }
+.ps-advice-foot { display: flex; gap: 8px; justify-content: flex-end; align-items: center;
+  padding: 10px 12px; margin-top: 8px;
+  border-top: 1px solid color-mix(in srgb, CanvasText 8%, transparent); }
+.ps-advice-foot .ps-btn { min-height: 30px; padding-inline: 14px; }
+@media (max-width: 640px) {
+  .ps-advice-rows { gap: 10px; }
+  .ps-advice-foot { flex-wrap: wrap; }
+  .ps-advice-foot .ps-btn { flex: 1 1 auto; }
+}
+.ps-warn { display: flex; gap: 8px; align-items: flex-start; margin: 8px 12px;
+  padding: 8px 10px; border-radius: 9px; font-size: 11.5px; line-height: 1.6;
+  border: 1px solid color-mix(in srgb, #d97706 40%, transparent);
+  background: color-mix(in srgb, #d97706 10%, Canvas); color: color-mix(in srgb, CanvasText 88%, #92400e); }
+.ps-warn-icon { flex: none; line-height: 1.4; }
+.ps-warn-text { flex: 1 1 auto; }
+.ps-pane-note { margin-top: 8px; padding-top: 6px; font-size: 11px; opacity: .55;
+  border-top: 1px dashed color-mix(in srgb, CanvasText 12%, transparent); }
+.ps-pane-note-warn { color: #b45309; opacity: .9; }
+.ps-pane-label { position: sticky; top: -10px; margin: -10px -13px 8px; padding: 7px 13px;
+  font-size: 11px; letter-spacing: .05em;
+  background: Canvas; border-bottom: 1px solid color-mix(in srgb, CanvasText 8%, transparent); }
+.ps-text { white-space: pre-wrap; font-size: 12.5px; line-height: 1.62; word-break: break-word;
+  flex: 1 1 auto; min-height: 0; overflow: auto; }
+
+.ps-editor { width: 100%; flex: 1 1 auto; min-height: 120px; height: auto; box-sizing: border-box; font: inherit; font-size: 12.5px; line-height: 1.6;
+  border: 1px solid color-mix(in srgb, CanvasText 16%, transparent); border-radius: 10px;
+  padding: 8px 10px; background: color-mix(in srgb, CanvasText 3%, Canvas); color: inherit; resize: vertical; }
+.ps-editor:focus { outline: 2px solid color-mix(in srgb, #2563eb 55%, transparent); outline-offset: 1px; }
+
+.ps-tags { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 8px 12px;
+  border-top: 1px solid color-mix(in srgb, CanvasText 10%, transparent); }
+.ps-tags-label { font-size: 11px; opacity: .55; margin-inline-end: 2px; }
+.ps-tag { font: inherit; font-size: 11px; padding: 1px 8px; border-radius: 999px; cursor: pointer;
+  border: 1px solid color-mix(in srgb, CanvasText 18%, transparent); background: transparent; color: inherit;
+  transition: background .12s ease, border-color .12s ease; }
+.ps-tag:hover { background: color-mix(in srgb, CanvasText 7%, transparent); transform: translateY(-1px); }
+.ps-tag { transition: background .12s ease, transform .1s ease, border-color .12s ease; }
+.ps-tag-off { text-decoration: line-through; opacity: .38; }
+
+.ps-foot { display: flex; gap: 8px; align-items: center; justify-content: flex-end; padding: 10px 12px;
+  border-top: 1px solid color-mix(in srgb, CanvasText 10%, transparent); flex-wrap: wrap; }
+.ps-foot .ps-btn { min-height: 30px; }
+.ps-foot .ps-btn-primary { padding-inline: 16px; font-weight: 600; }
+.ps-btn { display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+  font: inherit; font-size: 12px; font-weight: 500; line-height: 1;
+  min-height: 26px; padding: 0 10px; border-radius: 8px; cursor: pointer; white-space: nowrap;
+  border: 1px solid color-mix(in srgb, CanvasText 20%, transparent); background: Canvas; color: inherit;
+  transition: background .12s ease, border-color .12s ease, transform .06s ease, opacity .12s ease; }
+.ps-btn:hover { background: color-mix(in srgb, CanvasText 6%, Canvas);
+  border-color: color-mix(in srgb, CanvasText 32%, transparent); }
+.ps-btn:active { transform: translateY(1px); }
+.ps-btn:disabled { opacity: .45; cursor: default; transform: none;
+  background: color-mix(in srgb, CanvasText 4%, Canvas); border-color: color-mix(in srgb, CanvasText 16%, transparent); }
+.ps-btn[aria-pressed="true"] { border-color: color-mix(in srgb, #2563eb 55%, transparent);
+  background: color-mix(in srgb, #2563eb 12%, Canvas); color: #1d4ed8; }
+@media (prefers-color-scheme: dark) { .ps-btn[aria-pressed="true"] { color: #93b4ff; } }
+.ps-btn-primary { background: linear-gradient(#3b82f6, #2563eb); border-color: #2563eb; color: #fff;
+  box-shadow: 0 1px 2px rgba(0,0,0,.18); }
+.ps-btn-primary:hover { background: linear-gradient(#4f8ef8, #1d4ed8); }
+.ps-btn:focus-visible, .ps-tag:focus-visible, .ps-chip:focus-visible,
+.ps-editor:focus-visible, .pm-input:focus-visible {
+  outline: 2px solid color-mix(in srgb, #2563eb 60%, transparent); outline-offset: 2px; }
+.ps-btn-quiet { border-color: transparent; background: transparent; opacity: .72; }
+.ps-btn-quiet:hover { opacity: 1; background: color-mix(in srgb, CanvasText 6%, transparent); }
+
+.ps-src { font-size: 11px; padding: 1px 7px; border-radius: 999px; opacity: .75;
+  border: 1px solid color-mix(in srgb, CanvasText 16%, transparent); }
+.ps-src-on { color: #1d7a4d; border-color: color-mix(in srgb, #1d7a4d 40%, transparent);
+  background: color-mix(in srgb, #1d7a4d 10%, transparent); }
+.ps-src-off { opacity: .55; }
+
+.ps-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  padding: 8px 12px; font-size: 11.5px; line-height: 1.55;
+  background: color-mix(in srgb, #2563eb 8%, Canvas);
+  border-bottom: 1px solid color-mix(in srgb, CanvasText 10%, transparent); }
+.ps-notice-text { flex: 1 1 260px; opacity: .85; }
+.ps-notice .ps-btn { padding: 3px 10px; font-size: 11.5px; }
+
+.ps-remember { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 12px;
+  border-top: 1px solid color-mix(in srgb, CanvasText 10%, transparent);
+  background: color-mix(in srgb, #2563eb 6%, Canvas); }
+.ps-input { flex: 1 1 240px; min-width: 0; font: inherit; font-size: 12px; padding: 5px 9px;
+  border-radius: 8px; border: 1px solid color-mix(in srgb, CanvasText 18%, transparent);
+  background: Canvas; color: inherit; }
+.ps-input:focus { outline: 2px solid color-mix(in srgb, #2563eb 45%, transparent); outline-offset: 1px; }
+.ps-choices { border-top: 1px solid color-mix(in srgb, CanvasText 10%, transparent);
+  padding: 7px 12px 9px; max-height: 34%; overflow: auto; scrollbar-width: thin; }
+.ps-choices-head { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; flex-wrap: wrap; }
+.ps-choices-actions { display: inline-flex; gap: 6px; align-items: center; }
+.ps-choices-empty { font-size: 11.5px; opacity: .55; padding: 2px 0 4px; line-height: 1.6; }
+.ps-choices-title { font-size: 11.5px; opacity: .7; }
+.ps-choices-count { font-size: 11px; opacity: .5; }
+.ps-choice-group { display: flex; gap: 8px; align-items: baseline; padding: 3px 0; }
+.ps-choice-label { flex: none; font-size: 11px; padding: 1px 7px; border-radius: 999px;
+  background: color-mix(in srgb, #2563eb 12%, transparent); color: #2563eb; }
+@media (prefers-color-scheme: dark) { .ps-choice-label { color: #93b4ff; background: color-mix(in srgb, #93b4ff 16%, transparent); } }
+.ps-choice-list { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.ps-choice { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; opacity: .82; cursor: pointer; }
+.ps-choice:hover { opacity: 1; }
+.ps-choice input { margin: 0; cursor: pointer; }
+
+.ps-banner { display: flex; align-items: center; gap: 8px; margin: 8px 12px 0;
+  padding: 7px 10px; border-radius: 9px; font-size: 11.5px; line-height: 1.6;
+  border: 1px solid color-mix(in srgb, CanvasText 14%, transparent);
+  background: color-mix(in srgb, CanvasText 3%, Canvas); }
+.ps-banner-warn { border-color: color-mix(in srgb, #d97706 40%, transparent);
+  background: color-mix(in srgb, #d97706 10%, Canvas); }
+.ps-banner-ok { border-color: color-mix(in srgb, #16a34a 35%, transparent);
+  background: color-mix(in srgb, #16a34a 10%, Canvas); }
+.ps-banner-text { flex: 1 1 auto; }
+.ps-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+  padding: 8px 12px; font-size: 11.5px;
+  border-top: 1px solid color-mix(in srgb, CanvasText 10%, transparent); }
+.ps-toolbar { display: inline-flex; align-items: center; gap: 6px; }
+.ps-tools .ps-btn { padding: 4px 10px; font-size: 11.5px; border-radius: 9px;
+  border-color: color-mix(in srgb, CanvasText 22%, transparent); background: Canvas; }
+.ps-tools .ps-btn:hover { background: color-mix(in srgb, CanvasText 7%, Canvas);
+  border-color: color-mix(in srgb, CanvasText 30%, transparent); }
+.ps-tools .ps-btn-primary { border-color: #2563eb; }
+.ps-tools-sep { width: 1px; height: 14px; margin: 0 2px;
+  background: color-mix(in srgb, CanvasText 14%, transparent); }
+.ps-check { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; opacity: .8; }
+.ps-check input { margin: 0; cursor: pointer; }
+.ps-audit { flex: 1 1 100%; opacity: .6; font-size: 11px; line-height: 1.5; }
+
+.ps-grip-resize { position: absolute; inset-inline-end: 0; bottom: 0; width: 18px; height: 18px;
+  cursor: nwse-resize; opacity: .42; transition: opacity .12s ease; }
+.ps-grip-resize:hover { opacity: .8; }
+.ps-grip-resize::before {
+  content: ''; position: absolute; inset-inline-end: 3px; bottom: 3px; width: 12px; height: 12px;
+  background: linear-gradient(135deg, transparent 40%, currentColor 40%, currentColor 50%, transparent 50%),
+              linear-gradient(135deg, transparent 68%, currentColor 68%, currentColor 78%, transparent 78%);
+}
+
+@media (max-width: 640px) {
+  .ps-window { min-width: 300px; }
+  .ps-foot { justify-content: stretch; }
+  .ps-btn { flex: 1 1 auto; }
+  .ps-chip { inset-inline-end: 6px; bottom: 6px; font-size: 11px; }
+}
+
+  
+.pm-layer { position: fixed; inset: 0; z-index: 70; display: flex; align-items: center; justify-content: center;
+  padding: clamp(8px, 2vw, 28px); background: rgba(10, 14, 22, .38); pointer-events: auto; }
+.pm-window, .pm-window * { pointer-events: auto; }
+.pm-window { position: relative; left: auto; top: auto; transform: none; animation: none;
+  width: min(760px, 100%); height: min(620px, 84vh); }
+.pm-head { cursor: default; }
+.pm-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+  padding: 8px 12px; border-bottom: 1px solid color-mix(in srgb, CanvasText 10%, transparent); }
+.pm-input { flex: 1 1 180px; min-width: 0; font: inherit; font-size: 12px; padding: 5px 9px;
+  border-radius: 8px; border: 1px solid color-mix(in srgb, CanvasText 18%, transparent);
+  background: Canvas; color: inherit; }
+.pm-input:focus { outline: 2px solid color-mix(in srgb, #2563eb 45%, transparent); outline-offset: 1px; }
+.pm-list { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 4px 12px 10px; }
+.pm-item { display: flex; gap: 10px; align-items: flex-start; padding: 8px 6px; border-radius: 8px;
+  border-bottom: 1px dashed color-mix(in srgb, CanvasText 10%, transparent); transition: background .12s ease; }
+.pm-item:hover { background: color-mix(in srgb, CanvasText 4%, transparent); }
+.pm-item .ps-tag { opacity: 0; transition: opacity .12s ease; }
+.pm-item:hover .ps-tag, .pm-item .ps-tag-off { opacity: 1; }
+.pm-date { flex: none; font-size: 11px; opacity: .5; padding-top: 3px; font-variant-numeric: tabular-nums; }
+.pm-text { flex: 1 1 auto; font-size: 12.5px; line-height: 1.6; word-break: break-word; }
+.pm-empty { padding: 28px 0; text-align: center; font-size: 12px; opacity: .5; }
+.pm-add { display: flex; gap: 8px; padding: 9px 12px;
+  border-top: 1px solid color-mix(in srgb, CanvasText 10%, transparent);
+  background: color-mix(in srgb, #2563eb 6%, Canvas); }
+.pm-note { font-size: 11px; opacity: .55; padding: 0 12px 9px;
+  background: color-mix(in srgb, #2563eb 6%, Canvas); }
+
+  /* 预览页专用：把固定浮层放进一个「舞台」里，方便静态查看 */
+  body { margin: 0; padding: clamp(12px, 3vw, 32px); background: color-mix(in srgb, CanvasText 5%, Canvas); color: CanvasText;
+         font: 13px/1.55 -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif; }
+  .preview-title { font-size: 12.5px; opacity: .6; margin: 0 0 8px; }
+  .preview-block { margin-bottom: 28px; max-width: 860px; }
+  .preview-composer { position: relative; border: 1px solid color-mix(in srgb, CanvasText 16%, transparent);
+                      border-radius: 12px; padding: 12px 14px 34px; background: Canvas; }
+  .preview-stage { position: relative; height: 620px; border-radius: 16px; overflow: hidden;
+                   background: radial-gradient(120% 120% at 20% 0%, color-mix(in srgb, #2563eb 10%, transparent), transparent 55%),
+                               color-mix(in srgb, CanvasText 4%, Canvas);
+                   border: 1px solid color-mix(in srgb, CanvasText 10%, transparent); }
+  .preview-stage .ps-layer { position: absolute; inset: 0; }
+  .preview-stage .ps-window { left: 20px !important; top: 16px !important; width: 820px !important; height: 560px !important;
+                              animation: none; }
+  .ps-window { animation: none; }
+  .preview-stage-tall { height: 560px; }
+  .preview-stage-tall .pm-layer { position: absolute; inset: 0; background: none; padding: 0; }
+  .preview-stage-tall .pm-card { width: 100%; height: 100%; border-radius: 12px; box-shadow: none; }
+  .preview-note { font-size: 11.5px; opacity: .5; margin-top: 10px; }
+</style>
+</head>
+<body>
+  <div class="preview-block">
+    <p class="preview-title">① 输入框里的提示条（停顿 800ms 后出现）</p>
+    <div class="preview-composer">
+      把这个表整理一下，做个报告
+      <button type="button" class="ps-chip" title="点开看优化后的提示词"><span class="ps-chip-dot"></span><span>已优化 · 整理归档 · 约束 7 条</span></button>
+    </div>
+  </div>
+
+  <div class="preview-block">
+    <p class="preview-title">② 点开后的面板（左原文 / 右优化后，约束可逐条删）</p>
+    <div class="preview-stage"><div id="prompt-sculpt-layer" class="ps-layer" style="z-index:61"><div id="prompt-sculpt-window" class="ps-window" style="left:210px;top:64px;width:860px;height:620px"><div class="ps-head" title="拖动可移动窗口"><span class="ps-grip">⠿</span><span class="ps-title">提示词优化</span><span class="ps-type">整理归档</span><span class="ps-meta"><span>中档</span><span>约束 <b>7</b></span><span>授权 <b>6</b></span></span><span class="ps-src ps-src-on" title="已读取：环境 / 记忆 / 项目记忆；已打码：密钥×2、内网地址×1">环境+记忆</span><span class="ps-spacer"></span><button type="button" class="ps-btn ps-btn-quiet" title="本会话不再提示">本会话不再提示</button><button type="button" class="ps-btn ps-btn-quiet">关闭</button></div><div class="ps-cols" style="grid-template-columns:minmax(0, 50%) 8px minmax(0, 50%)"><div class="ps-pane ps-pane-src"><div class="ps-pane-label">原文</div><div class="ps-text">把这个表整理一下，做个报告</div></div><div class="ps-splitter" role="separator" aria-orientation="vertical" aria-valuenow="50" title="拖动可调整左右两栏宽度"></div><div class="ps-pane"><div class="ps-pane-label ps-pane-label-row"><span class="ps-pane-label-text">优化后</span><span class="ps-spacer"></span><span class="ps-pane-actions"><button type="button" class="ps-btn" disabled="false" title="先让模型问几个关键问题（不直接改写）">先问</button><button type="button" class="ps-btn" disabled="false" title="用设置里的默认模型按任务整体改写（会把草稿 + 环境摘要发出去，不含记忆）">✨ 模型润色</button></span></div><div class="ps-text"><div class="ps-line"># 任务：把这个表整理一下，做个报告</div><div class="ps-line"> </div><div class="ps-line">## 一、目标与验收基准</div><div class="ps-line">- 目标：把这个表整理一下，做个报告</div><div class="ps-line">- 环境：工作目录 D:\混沌与分形小组作业（项目 chaos-fractal-homework；依赖 react、chart.js；顶层 核心引擎/ 文档/ 示例输出/ package.json）</div><div class="ps-line">- 项目背景：目标：小组作业，交一份报告 + 一页图</div><div class="ps-line">- 唯一验收基准（做到这些就算完成，做不到要说明）：</div><div class="ps-line">  1. 先给出现状盘点（有哪些东西、各是什么），再给整理方案。</div><div class="ps-line">  2. 给出新目录结构与命名规则，规则要能套用到新文件。</div><div class="ps-line">  3. 默认只移动/改名，不删除；确需删除的单独列出，等我确认。</div><div class="ps-line">  4. 整理后给出一份「改前 → 改后」对照清单，便于回滚。</div><div class="ps-line">  5. 交付形态为「文档 / 报告」，可直接使用，不需要我再排版。</div><div class="ps-line">- 目标之外的一切扩展，先记下问我，不要自己加进产出。</div><div class="ps-line"> </div><div class="ps-line">## 二、硬约束（必须遵守，不得迂回）</div><div class="ps-line">1. 不偏离目标：每项产出都要能对应到上面某一条验收基准（交付时写出对应编号）；对不上任何一条的工作不要做；不确定是否相关时先问，不要自作主张扩展。</div><div class="ps-line">2. 严格按要求、不降级交付：不删、不改、不弱化任何一条要求；不把「必须」降级成「可选」、不把「完整」降级成「占位」，不以简化、示例代替或后续再补为由跳过关键项；未完成的部分必须显式标注。</div><div class="ps-line">3. 不虚构：事实、数字、引用、API、路径无法确认时，标「待确认」或先查证，禁止编造与脑补。</div><div class="ps-line">4. 冲突与不确定：要求之间或与事实冲突时立即停下，说明冲突点并给 2 个选项由我裁决；关键问题无法确认（版本、口径、范围边界、验收标准）时先问我，不许自己假设一个就往下做。</div><div class="ps-line">5. 诚实报告：交付时列「完成 / 未完成 / 未验证 / 已知风险」四项。</div><div class="ps-line">6. 默认不动内容只动位置：移动/改名可以，删除与改写必须逐条列出等我确认。</div><div class="ps-line">7. 产出组织与收尾（如果有产出）：文件分门别类进文件夹，不堆在根目录；文件夹一律中文命名且名字能自解释；README 逐个写明每个文件夹是干什么的、放什么、能不能删；任务完成后清掉临时脚本、缓存、中间产物与调试代码，确实要保留的必须写明理由。</div><div class="ps-line"> </div><div class="ps-line">## 三、创作授权（约束之内，鼓励发挥）</div><div class="ps-line">- 你被授权自主决定：实现方式、结构与顺序、技术细节选型、表达风格、详略取舍、简化与归并手法；也可以主动提出更优路径（先说明收益与代价，我同意后再做，不擅自执行）。</div><div class="ps-line">- 鼓励做得更好：若发现比字面要求更好的做法，先提【替换提案】（收益 / 风险 / 影响面），我同意即换。</div><div class="ps-line">- 反对机械照做：若你认为某条要求本身有缺陷，必须指出并给替代方案；沉默照做和沉默改掉都算失职。</div><div class="ps-line">- 创造力三不：不引入新依赖、不新增权限或联网、不增加我的操作成本（步骤只减不增）。</div><div class="ps-line">- 把创造力优先用在质量上：边界处理、健壮性、可读性、可维护性，而不是加功能。</div><div class="ps-line">- 本任务额外授权：分类维度、目录层级、命名风格由你定（需先给规则再执行）。</div><div class="ps-line">- 我的既有偏好（来自记忆，只调整表达方式，不改变任务）：结论：先给数字，再给解释。</div><div class="ps-line"> </div><div class="ps-line">## 四、边界与判定</div><div class="ps-line">- 该停下提问：目标不清、验收标准缺失、事实无法确认、涉及不可逆或高代价操作。</div><div class="ps-line">- 节奏：先给方案或大纲，我确认后再展开；不要一上来就大规模产出。</div><div class="ps-line">- 不必问、直接做：措辞、顺序、命名、排版、实现细节。</div><div class="ps-line">- 一次最多问 3 个问题，每个都附你的默认假设，我回「按你的假设来」即可继续。</div><div class="ps-line"> </div><div class="ps-line">## 五、产出与验收</div><div class="ps-line">- 交付形态：文档 / 报告</div><div class="ps-line">- 篇幅：以说清为准，不注水。</div><div class="ps-line">- 产出组织：根目录只放入口文件，生成物按职能进中文文件夹，README 逐目录说明。</div><div class="ps-line">- 收尾：临时脚本、缓存、中间产物与调试代码清干净；确有保留价值的一并说明理由。</div><div class="ps-line">- 自检：交付前对照「一、目标与验收基准」逐条打勾，并写出判断依据；有 ⚠️ 必须说明原因。</div><div class="ps-line"> </div><div class="ps-line">## 六、记忆与上下文（开工前 / 任务中 / 收尾）</div><div class="ps-line">- **开工前先查记忆（只读）**：看 `~/.dsh/memories/USER.md`、`MEMORY.md` 与 `projects/<本项目>/KEY.md` 里有没有与本任务相关的偏好或事实；找到就列进上面的验收基准，找不到就直说「没有相关记忆」。</div><div class="ps-line">- **冲突以我为准**：记忆与本次要求冲突时，按本次要求做，并在交付里写明「记忆里有一条与之冲突，已按本次执行」。</div><div class="ps-line">- **过程中可主动提议记录**：遇到稳定、可复用的结论（口径、约定、踩过的坑、我明确表达过的偏好），先说明「想记什么、为什么值得记」，我说同意再写。</div><div class="ps-line">- **写入格式固定**：追加到项目记忆 `KEY.md`（或经我同意写 `USER.md`），一条一行形如 `[YYYY-MM-DD] 内容`，条目之间用一行 `§` 分隔；只追加，不改已有内容。</div><div class="ps-line">- **不许记的东西**：密钥、账号、token、内网地址、一次性临时状态、未经我确认的推测。</div><div class="ps-line">- **收尾交代**：交付时列出「本次新增/更新了哪些记忆」，没有就写「无」。</div><div class="ps-line"> </div><div class="ps-line">## 最后确认（交付前把这四条复述一遍）</div><div class="ps-line">- 我做的每一项都能对应到「一」里的验收编号，我会写出编号。</div><div class="ps-line">- 我没有编造任何无法确认的事实、路径、数字或引用。</div><div class="ps-line">- 我如实列出了「完成 / 未完成 / 未验证 / 已知风险」。</div><div class="ps-line">- 我没有扩大范围，也没有跳过任何一条要求。</div><div class="ps-line"> </div></div></div></div><div class="ps-tags"><span class="ps-tags-label">约束条款 · 点一下可删：</span><button type="button" class="ps-tag" title="不偏离目标：每项产出都要能对应到上面某一条验收基准（交付时写出对应编号）；对不上任何一条的工作不要做；不确定是否相关时先问，不要自作主张扩展。">H1</button><button type="button" class="ps-tag" title="严格按要求、不降级交付：不删、不改、不弱化任何一条要求；不把「必须」降级成「可选」、不把「完整」降级成「占位」，不以简化、示例代替或后续再补为由跳过关键项；未完成的部分必须显式标注。">H2</button><button type="button" class="ps-tag" title="不虚构：事实、数字、引用、API、路径无法确认时，标「待确认」或先查证，禁止编造与脑补。">H4</button><button type="button" class="ps-tag" title="冲突与不确定：要求之间或与事实冲突时立即停下，说明冲突点并给 2 个选项由我裁决；关键问题无法确认（版本、口径、范围边界、验收标准）时先问我，不许自己假设一个就往下做。">H5</button><button type="button" class="ps-tag" title="诚实报告：交付时列「完成 / 未完成 / 未验证 / 已知风险」四项。">H7</button><button type="button" class="ps-tag" title="默认不动内容只动位置：移动/改名可以，删除与改写必须逐条列出等我确认。">H-organize</button><button type="button" class="ps-tag" title="产出组织与收尾（如果有产出）：文件分门别类进文件夹，不堆在根目录；文件夹一律中文命名且名字能自解释；README 逐个写明每个文件夹是干什么的、放什么、能不能删；任务完成后清掉临时脚本、缓存、中间产物与调试代码，确实要保留的必须写明理由。">H-output</button></div><div class="ps-tools"><span class="ps-toolbar"><button type="button" class="ps-btn" aria-pressed="true" title="是否读取工作环境（仅对本会话生效）">环境 · 开</button><button type="button" class="ps-btn" aria-pressed="true" title="是否读取记忆（仅对本会话生效）">记忆 · 开</button></span><span class="ps-tools-sep"></span><button type="button" class="ps-btn">✎ 记住一条</button><button type="button" class="ps-btn">☰ 记忆管理</button><button type="button" class="ps-btn" disabled="false" title="让模型找出草稿里的含糊说法，给出可勾选的具体口径">✨ 具体化</button><button type="button" class="ps-btn" disabled="false" title="锁定：把任务书注册为当前会话的 system 段落，长对话也不会丢">🔒 锁定任务书</button><button type="button" class="ps-btn ps-btn-quiet" title="另存到 .prompt-sculpt/任务书.md，便于随时重读">存文件</button><button type="button" class="ps-btn ps-btn-quiet" title="查看这次读取了什么">?</button></div><div class="ps-foot"><button type="button" class="ps-btn">换一版 · 中档</button><button type="button" class="ps-btn">自己改</button><span class="ps-spacer"></span><button type="button" class="ps-btn">保持原文</button><button type="button" class="ps-btn ps-btn-primary">写入输入框</button></div><div class="ps-grip-resize" title="拖动可调整窗口大小" aria-hidden="true"></div></div></div></div>
+    <p class="preview-note">真实组件渲染：同一份 createOverlay + 同一份 overlayCss。首次使用会显示只读说明；
+    底部有「环境 / 记忆」两个开关与「?」审计；右上徽标显示本次是否用上了环境与记忆。
+    窗口可拖动、可缩放，位置与尺寸记在本地；宽度 &lt;640px 时自动叠成单列。</p>
+  </div>
+  <div class="preview-block">
+    <p class="preview-title">④ 点「模型润色」后的澄清面板（假设可改、可删）</p>
+    <div class="preview-stage"><div id="prompt-sculpt-layer" class="ps-layer" style="z-index:61"><div id="prompt-sculpt-window" class="ps-window" style="left:210px;top:64px;width:860px;height:620px"><div class="ps-head" title="拖动可移动窗口"><span class="ps-grip">⠿</span><span class="ps-title">提示词优化</span><span class="ps-type">整理归档</span><span class="ps-meta"><span>中档</span><span>约束 <b>7</b></span><span>授权 <b>6</b></span></span><span class="ps-src ps-src-on" title="已读取：环境 / 记忆 / 项目记忆；已打码：密钥×2、内网地址×1">环境+记忆</span><span class="ps-spacer"></span><button type="button" class="ps-btn ps-btn-quiet" title="本会话不再提示">本会话不再提示</button><button type="button" class="ps-btn ps-btn-quiet">关闭</button></div><div class="ps-cols" style="grid-template-columns:minmax(0, 50%) 8px minmax(0, 50%)"><div class="ps-pane ps-pane-src"><div class="ps-pane-label">原文</div><div class="ps-text">把这个表整理一下，做个报告</div></div><div class="ps-splitter" role="separator" aria-orientation="vertical" aria-valuenow="50" title="拖动可调整左右两栏宽度"></div><div class="ps-pane"><div class="ps-pane-label ps-pane-label-row"><span class="ps-pane-label-text">优化后</span><span class="ps-spacer"></span><span class="ps-pane-actions"><button type="button" class="ps-btn" disabled="false" title="先让模型问几个关键问题（不直接改写）">先问</button><button type="button" class="ps-btn" disabled="false" title="用设置里的默认模型按任务整体改写（会把草稿 + 环境摘要发出去，不含记忆）">✨ 模型润色</button></span></div><div class="ps-text"><div class="ps-line"># 任务：把这个表整理一下，做个报告</div><div class="ps-line"> </div><div class="ps-line">## 一、目标与验收基准</div><div class="ps-line">- 目标：把这个表整理一下，做个报告</div><div class="ps-line">- 环境：工作目录 D:\混沌与分形小组作业（项目 chaos-fractal-homework；依赖 react、chart.js；顶层 核心引擎/ 文档/ 示例输出/ package.json）</div><div class="ps-line">- 项目背景：目标：小组作业，交一份报告 + 一页图</div><div class="ps-line">- 唯一验收基准（做到这些就算完成，做不到要说明）：</div><div class="ps-line">  1. 先给出现状盘点（有哪些东西、各是什么），再给整理方案。</div><div class="ps-line">  2. 给出新目录结构与命名规则，规则要能套用到新文件。</div><div class="ps-line">  3. 默认只移动/改名，不删除；确需删除的单独列出，等我确认。</div><div class="ps-line">  4. 整理后给出一份「改前 → 改后」对照清单，便于回滚。</div><div class="ps-line">  5. 交付形态为「文档 / 报告」，可直接使用，不需要我再排版。</div><div class="ps-line">- 目标之外的一切扩展，先记下问我，不要自己加进产出。</div><div class="ps-line"> </div><div class="ps-line">## 二、硬约束（必须遵守，不得迂回）</div><div class="ps-line">1. 不偏离目标：每项产出都要能对应到上面某一条验收基准（交付时写出对应编号）；对不上任何一条的工作不要做；不确定是否相关时先问，不要自作主张扩展。</div><div class="ps-line">2. 严格按要求、不降级交付：不删、不改、不弱化任何一条要求；不把「必须」降级成「可选」、不把「完整」降级成「占位」，不以简化、示例代替或后续再补为由跳过关键项；未完成的部分必须显式标注。</div><div class="ps-line">3. 不虚构：事实、数字、引用、API、路径无法确认时，标「待确认」或先查证，禁止编造与脑补。</div><div class="ps-line">4. 冲突与不确定：要求之间或与事实冲突时立即停下，说明冲突点并给 2 个选项由我裁决；关键问题无法确认（版本、口径、范围边界、验收标准）时先问我，不许自己假设一个就往下做。</div><div class="ps-line">5. 诚实报告：交付时列「完成 / 未完成 / 未验证 / 已知风险」四项。</div><div class="ps-line">6. 默认不动内容只动位置：移动/改名可以，删除与改写必须逐条列出等我确认。</div><div class="ps-line">7. 产出组织与收尾（如果有产出）：文件分门别类进文件夹，不堆在根目录；文件夹一律中文命名且名字能自解释；README 逐个写明每个文件夹是干什么的、放什么、能不能删；任务完成后清掉临时脚本、缓存、中间产物与调试代码，确实要保留的必须写明理由。</div><div class="ps-line"> </div><div class="ps-line">## 三、创作授权（约束之内，鼓励发挥）</div><div class="ps-line">- 你被授权自主决定：实现方式、结构与顺序、技术细节选型、表达风格、详略取舍、简化与归并手法；也可以主动提出更优路径（先说明收益与代价，我同意后再做，不擅自执行）。</div><div class="ps-line">- 鼓励做得更好：若发现比字面要求更好的做法，先提【替换提案】（收益 / 风险 / 影响面），我同意即换。</div><div class="ps-line">- 反对机械照做：若你认为某条要求本身有缺陷，必须指出并给替代方案；沉默照做和沉默改掉都算失职。</div><div class="ps-line">- 创造力三不：不引入新依赖、不新增权限或联网、不增加我的操作成本（步骤只减不增）。</div><div class="ps-line">- 把创造力优先用在质量上：边界处理、健壮性、可读性、可维护性，而不是加功能。</div><div class="ps-line">- 本任务额外授权：分类维度、目录层级、命名风格由你定（需先给规则再执行）。</div><div class="ps-line">- 我的既有偏好（来自记忆，只调整表达方式，不改变任务）：结论：先给数字，再给解释。</div><div class="ps-line"> </div><div class="ps-line">## 四、边界与判定</div><div class="ps-line">- 该停下提问：目标不清、验收标准缺失、事实无法确认、涉及不可逆或高代价操作。</div><div class="ps-line">- 节奏：先给方案或大纲，我确认后再展开；不要一上来就大规模产出。</div><div class="ps-line">- 不必问、直接做：措辞、顺序、命名、排版、实现细节。</div><div class="ps-line">- 一次最多问 3 个问题，每个都附你的默认假设，我回「按你的假设来」即可继续。</div><div class="ps-line"> </div><div class="ps-line">## 五、产出与验收</div><div class="ps-line">- 交付形态：文档 / 报告</div><div class="ps-line">- 篇幅：以说清为准，不注水。</div><div class="ps-line">- 产出组织：根目录只放入口文件，生成物按职能进中文文件夹，README 逐目录说明。</div><div class="ps-line">- 收尾：临时脚本、缓存、中间产物与调试代码清干净；确有保留价值的一并说明理由。</div><div class="ps-line">- 自检：交付前对照「一、目标与验收基准」逐条打勾，并写出判断依据；有 ⚠️ 必须说明原因。</div><div class="ps-line"> </div><div class="ps-line">## 六、记忆与上下文（开工前 / 任务中 / 收尾）</div><div class="ps-line">- **开工前先查记忆（只读）**：看 `~/.dsh/memories/USER.md`、`MEMORY.md` 与 `projects/<本项目>/KEY.md` 里有没有与本任务相关的偏好或事实；找到就列进上面的验收基准，找不到就直说「没有相关记忆」。</div><div class="ps-line">- **冲突以我为准**：记忆与本次要求冲突时，按本次要求做，并在交付里写明「记忆里有一条与之冲突，已按本次执行」。</div><div class="ps-line">- **过程中可主动提议记录**：遇到稳定、可复用的结论（口径、约定、踩过的坑、我明确表达过的偏好），先说明「想记什么、为什么值得记」，我说同意再写。</div><div class="ps-line">- **写入格式固定**：追加到项目记忆 `KEY.md`（或经我同意写 `USER.md`），一条一行形如 `[YYYY-MM-DD] 内容`，条目之间用一行 `§` 分隔；只追加，不改已有内容。</div><div class="ps-line">- **不许记的东西**：密钥、账号、token、内网地址、一次性临时状态、未经我确认的推测。</div><div class="ps-line">- **收尾交代**：交付时列出「本次新增/更新了哪些记忆」，没有就写「无」。</div><div class="ps-line"> </div><div class="ps-line">## 最后确认（交付前把这四条复述一遍）</div><div class="ps-line">- 我做的每一项都能对应到「一」里的验收编号，我会写出编号。</div><div class="ps-line">- 我没有编造任何无法确认的事实、路径、数字或引用。</div><div class="ps-line">- 我如实列出了「完成 / 未完成 / 未验证 / 已知风险」。</div><div class="ps-line">- 我没有扩大范围，也没有跳过任何一条要求。</div><div class="ps-line"> </div></div><div class="ps-pane-note">草稿太短，先确认这几个问题</div></div></div><div class="ps-tags"><span class="ps-tags-label">约束条款 · 点一下可删：</span><button type="button" class="ps-tag" title="不偏离目标：每项产出都要能对应到上面某一条验收基准（交付时写出对应编号）；对不上任何一条的工作不要做；不确定是否相关时先问，不要自作主张扩展。">H1</button><button type="button" class="ps-tag" title="严格按要求、不降级交付：不删、不改、不弱化任何一条要求；不把「必须」降级成「可选」、不把「完整」降级成「占位」，不以简化、示例代替或后续再补为由跳过关键项；未完成的部分必须显式标注。">H2</button><button type="button" class="ps-tag" title="不虚构：事实、数字、引用、API、路径无法确认时，标「待确认」或先查证，禁止编造与脑补。">H4</button><button type="button" class="ps-tag" title="冲突与不确定：要求之间或与事实冲突时立即停下，说明冲突点并给 2 个选项由我裁决；关键问题无法确认（版本、口径、范围边界、验收标准）时先问我，不许自己假设一个就往下做。">H5</button><button type="button" class="ps-tag" title="诚实报告：交付时列「完成 / 未完成 / 未验证 / 已知风险」四项。">H7</button><button type="button" class="ps-tag" title="默认不动内容只动位置：移动/改名可以，删除与改写必须逐条列出等我确认。">H-organize</button><button type="button" class="ps-tag" title="产出组织与收尾（如果有产出）：文件分门别类进文件夹，不堆在根目录；文件夹一律中文命名且名字能自解释；README 逐个写明每个文件夹是干什么的、放什么、能不能删；任务完成后清掉临时脚本、缓存、中间产物与调试代码，确实要保留的必须写明理由。">H-output</button></div><div class="ps-advice"><div class="ps-advice-head"><span class="ps-advice-title">先确认这几件事</span><span class="ps-advice-hint">假设可改、可删；确认后才写进提示词</span></div><div class="ps-advice-rows"><div class="ps-advice-item"><div class="ps-advice-q"><span class="ps-advice-idx">1</span><span>README 面向谁：老师、组员还是 GitHub 访客？</span></div><div class="ps-advice-field"><input class="ps-input" value="面向课程老师与组员" placeholder="我的理解…（可直接改）"></input><button type="button" class="ps-icon-btn" title="这条不需要，删掉" aria-label="删除这条假设">×</button></div></div><div class="ps-advice-item"><div class="ps-advice-q"><span class="ps-advice-idx">2</span><span>要覆盖哪些脚本与产物？</span></div><div class="ps-advice-field"><input class="ps-input" value="总览 + 各脚本一句话说明" placeholder="我的理解…（可直接改）"></input><button type="button" class="ps-icon-btn" title="这条不需要，删掉" aria-label="删除这条假设">×</button></div></div><div class="ps-advice-item"><div class="ps-advice-q"><span class="ps-advice-idx">3</span><span>验收标准是能跑通复现，还是仅说明文档？</span></div><div class="ps-advice-field"><input class="ps-input" value="含运行步骤与依赖安装" placeholder="我的理解…（可直接改）"></input><button type="button" class="ps-icon-btn" title="这条不需要，删掉" aria-label="删除这条假设">×</button></div></div></div><div class="ps-advice-sugs"><div class="ps-advice-sugs-title">可以这样做</div><ul><li>先列 5 行大纲：简介/结构/运行/产物/分工</li><li>从 common.py 与 run_variants.bat 提取真实命令</li></ul></div><div class="ps-advice-foot"><button type="button" class="ps-btn ps-btn-quiet">忽略</button><button type="button" class="ps-btn ps-btn-primary">按这些假设继续</button></div></div><div class="ps-tools"><span class="ps-toolbar"><button type="button" class="ps-btn" aria-pressed="true" title="是否读取工作环境（仅对本会话生效）">环境 · 开</button><button type="button" class="ps-btn" aria-pressed="true" title="是否读取记忆（仅对本会话生效）">记忆 · 开</button></span><span class="ps-tools-sep"></span><button type="button" class="ps-btn">✎ 记住一条</button><button type="button" class="ps-btn">☰ 记忆管理</button><button type="button" class="ps-btn" disabled="false" title="让模型找出草稿里的含糊说法，给出可勾选的具体口径">✨ 具体化</button><button type="button" class="ps-btn" disabled="false" title="锁定：把任务书注册为当前会话的 system 段落，长对话也不会丢">🔒 锁定任务书</button><button type="button" class="ps-btn ps-btn-quiet" title="另存到 .prompt-sculpt/任务书.md，便于随时重读">存文件</button><button type="button" class="ps-btn ps-btn-quiet" title="查看这次读取了什么">?</button></div><div class="ps-foot"><button type="button" class="ps-btn">换一版 · 中档</button><button type="button" class="ps-btn">自己改</button><span class="ps-spacer"></span><button type="button" class="ps-btn">保持原文</button><button type="button" class="ps-btn ps-btn-primary">写入输入框</button></div><div class="ps-grip-resize" title="拖动可调整窗口大小" aria-hidden="true"></div></div></div></div>
+    <p class="preview-note">只有点「按这些假设继续」才会把前提写进提示词；黄条是字面冲突提醒（名字在目标/环境里找不到）。</p>
+  </div>
+
+  <div class="preview-block">
+    <p class="preview-title">③ 记忆管理页（点面板底部「记忆管理」打开）</p>
+    <div class="preview-stage preview-stage-tall"><div class="pm-layer" style="z-index:62"><div class="ps-window pm-window"><div class="ps-head pm-head"><span class="ps-grip">⠿</span><span class="ps-title">记忆管理</span><span class="ps-type">本项目</span><span class="ps-meta"><span>全局 <b>2</b></span><span>项目 <b>2</b></span></span><span class="ps-spacer"></span><button type="button" class="ps-btn ps-btn-quiet">关闭</button></div><div class="pm-tools"><button type="button" class="ps-btn ps-btn-primary">本项目</button><button type="button" class="ps-btn">全局</button><input class="pm-input" value="" placeholder="搜索内容或日期…"></input><button type="button" class="ps-btn" disabled="false">刷新</button></div><div class="pm-list"><div class="pm-item"><span class="pm-date">2026-11-05</span><span class="pm-text">本项目目标：交一份报告 + 一页图</span><button type="button" class="ps-tag" title="删除这条（会改写记忆文件）">删</button></div><div class="pm-item"><span class="pm-date">2026-11-06</span><span class="pm-text">报告口径：图先出，结论只写图能支撑的部分</span><button type="button" class="ps-tag" title="删除这条（会改写记忆文件）">删</button></div></div><div class="pm-add"><input class="pm-input" value="" placeholder="一句话记到本项目…"></input><button type="button" class="ps-btn ps-btn-primary" disabled="false">新增</button></div><div class="pm-note">新增只追加；删除会改写文件，需要点两次确认。所有操作都在本机完成。</div></div></div></div>
+    <p class="preview-note">本项目 / 全局两个作用域，可搜索；新增只追加；删除需点两次确认（会改写记忆文件）。</p>
+  </div>
+</body>
+</html>

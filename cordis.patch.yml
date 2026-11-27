@@ -1,0 +1,4 @@
+# 只插入本插件一行：客户端半由 package.json 的 dsh.client 声明，宿主半是空 apply。
+- insert:
+    - id: prompt-sculpt
+      name: '@local/dsh-prompt-sculpt'
